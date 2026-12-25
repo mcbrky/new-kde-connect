@@ -48,6 +48,24 @@ jobs:
             awk '/dependencies \{/{print; print "    implementation '\''org.bouncycastle:bcpkix-jdk18on:1.78.1'\''"; next}1' "$GRADLE_FILE" > "${GRADLE_FILE}.tmp"
             mv "${GRADLE_FILE}.tmp" "$GRADLE_FILE"
           fi
+          if ! grep -q "OSGI-INF/MANIFEST.MF" "$GRADLE_FILE"; then
+            cat >> "$GRADLE_FILE" << 'EOF'
+
+android {
+    packaging {
+        resources {
+            excludes += [
+                'META-INF/versions/9/OSGI-INF/MANIFEST.MF',
+                'META-INF/INDEX.LIST',
+                'META-INF/DEPENDENCIES',
+                'META-INF/LICENSE*',
+                'META-INF/NOTICE*'
+            ]
+        }
+    }
+}
+EOF
+          fi
 
       - name: Configure Android permissions for KDE Connect LAN discovery
         run: |
