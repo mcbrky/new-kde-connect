@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#1a6bc7" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="KDE Connect" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <title>KDE Connect</title>
+    <meta name="description" content="A modern Material 3 desktop and mobile companion interface for KDE Connect featuring dark mode, smooth animations, auto clipboard sync, remote input, file sharing, media controls, SMS, notifications, and custom commands." />
+    <meta property="og:title" content="KDE Connect" />
+    <meta property="og:description" content="A modern Material 3 desktop and mobile companion interface for KDE Connect featuring dark mode, smooth animations, auto clipboard sync, remote input, file sharing, media controls, SMS, notifications, and custom commands." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      try {
+        const storedTheme = localStorage.getItem('kdec_theme') || 'system';
+        const storedAccent = localStorage.getItem('kdec_accent') || 'breeze';
+        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        const isDark = storedTheme === 'dark' || (storedTheme === 'system' && prefersDark);
+        if (isDark) document.documentElement.classList.add('dark');
+        document.documentElement.setAttribute('data-accent', storedAccent);
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

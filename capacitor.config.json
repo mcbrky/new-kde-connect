@@ -1,0 +1,13 @@
+{
+  "appId": "org.kde.connect.material3",
+  "appName": "KDE Connect",
+  "webDir": "dist",
+  "server": {
+    "cleartext": true,
+    "allowNavigation": ["*"]
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0f1217"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "KDE Connect",
+  "description": "A modern Material 3 desktop and mobile companion interface for KDE Connect featuring dark mode, smooth animations, auto clipboard sync, remote input, file sharing, media controls, SMS, notifications, and custom commands.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,236 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", "Hind Siliguri", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-m3-bg: var(--m3-bg);
+  --color-m3-surface: var(--m3-surface);
+  --color-m3-surface-low: var(--m3-surface-low);
+  --color-m3-surface-container: var(--m3-surface-container);
+  --color-m3-surface-high: var(--m3-surface-high);
+  --color-m3-surface-highest: var(--m3-surface-highest);
+  --color-m3-on-surface: var(--m3-on-surface);
+  --color-m3-on-surface-variant: var(--m3-on-surface-variant);
+  --color-m3-outline: var(--m3-outline);
+  --color-m3-outline-variant: var(--m3-outline-variant);
+
+  --color-m3-primary: var(--m3-primary);
+  --color-m3-on-primary: var(--m3-on-primary);
+  --color-m3-primary-container: var(--m3-primary-container);
+  --color-m3-on-primary-container: var(--m3-on-primary-container);
+  --color-m3-secondary-container: var(--m3-secondary-container);
+  --color-m3-on-secondary-container: var(--m3-on-secondary-container);
+}
+
+:root {
+  color-scheme: light;
+  --m3-bg: #f4f6fa;
+  --m3-surface: #ffffff;
+  --m3-surface-low: #f8f9fc;
+  --m3-surface-container: #edf1f7;
+  --m3-surface-high: #e4e9f2;
+  --m3-surface-highest: #dce2ed;
+  --m3-on-surface: #14181f;
+  --m3-on-surface-variant: #4c5563;
+  --m3-outline: #747d8c;
+  --m3-outline-variant: #d5dce6;
+
+  /* Default: KDE Breeze Cobalt */
+  --m3-primary: #1a6bc7;
+  --m3-on-primary: #ffffff;
+  --m3-primary-container: #d6e6ff;
+  --m3-on-primary-container: #001f44;
+  --m3-secondary-container: #dce6f5;
+  --m3-on-secondary-container: #1b2d45;
+}
+
+.dark {
+  color-scheme: dark;
+  --m3-bg: #0f1217;
+  --m3-surface: #151921;
+  --m3-surface-low: #181d26;
+  --m3-surface-container: #1d232e;
+  --m3-surface-high: #242b38;
+  --m3-surface-highest: #2c3444;
+  --m3-on-surface: #e6ebf2;
+  --m3-on-surface-variant: #a2adbd;
+  --m3-outline: #7b8698;
+  --m3-outline-variant: #2c3545;
+
+  /* Default Dark: KDE Breeze Cobalt */
+  --m3-primary: #93c2ff;
+  --m3-on-primary: #00315f;
+  --m3-primary-container: #124886;
+  --m3-on-primary-container: #d6e6ff;
+  --m3-secondary-container: #273447;
+  --m3-on-secondary-container: #d6e2f2;
+}
+
+/* Dynamic Material 3 Accent Palettes */
+[data-accent="teal"] {
+  --m3-primary: #006a6a;
+  --m3-on-primary: #ffffff;
+  --m3-primary-container: #ccebe9;
+  --m3-on-primary-container: #002020;
+  --m3-secondary-container: #d8e7e6;
+  --m3-on-secondary-container: #162e2e;
+}
+.dark[data-accent="teal"] {
+  --m3-primary: #7cd5d2;
+  --m3-on-primary: #003737;
+  --m3-primary-container: #004f4f;
+  --m3-on-primary-container: #b5ebe9;
+  --m3-secondary-container: #213737;
+  --m3-on-secondary-container: #cbe2e1;
+}
+
+[data-accent="sage"] {
+  --m3-primary: #2d6a42;
+  --m3-on-primary: #ffffff;
+  --m3-primary-container: #d2ebd8;
+  --m3-on-primary-container: #072110;
+  --m3-secondary-container: #dce8de;
+  --m3-on-secondary-container: #1b2f21;
+}
+.dark[data-accent="sage"] {
+  --m3-primary: #92d5a7;
+  --m3-on-primary: #05391b;
+  --m3-primary-container: #17522f;
+  --m3-on-primary-container: #c5ebd0;
+  --m3-secondary-container: #253629;
+  --m3-on-secondary-container: #cee3d2;
+}
+
+[data-accent="amber"] {
+  --m3-primary: #965200;
+  --m3-on-primary: #ffffff;
+  --m3-primary-container: #ffe2be;
+  --m3-on-primary-container: #311700;
+  --m3-secondary-container: #efe1d1;
+  --m3-on-secondary-container: #322414;
+}
+.dark[data-accent="amber"] {
+  --m3-primary: #ffba6e;
+  --m3-on-primary: #502900;
+  --m3-primary-container: #733e00;
+  --m3-on-primary-container: #ffe2be;
+  --m3-secondary-container: #3b2f22;
+  --m3-on-secondary-container: #f0decb;
+}
+
+[data-accent="plum"] {
+  --m3-primary: #5e4ca2;
+  --m3-on-primary: #ffffff;
+  --m3-primary-container: #e4dfff;
+  --m3-on-primary-container: #1d1149;
+  --m3-secondary-container: #e2dfef;
+  --m3-on-secondary-container: #252038;
+}
+.dark[data-accent="plum"] {
+  --m3-primary: #cabfff;
+  --m3-on-primary: #301f70;
+  --m3-primary-container: #463588;
+  --m3-on-primary-container: #e4dfff;
+  --m3-secondary-container: #302c42;
+  --m3-on-secondary-container: #dfdbee;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--m3-bg);
+    color: var(--m3-on-surface);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: clip;
+  }
+
+  .dark body {
+    letter-spacing: 0.008em;
+  }
+
+  /* Subtle accessible focus ring */
+  *:focus-visible {
+    outline: 2px solid var(--m3-primary);
+    outline-offset: 2px;
+  }
+
+  /* Smooth theme transitions */
+  body,
+  aside,
+  header,
+  main,
+  nav {
+    transition: background-color 220ms cubic-bezier(0.2, 0, 0, 1),
+      border-color 220ms cubic-bezier(0.2, 0, 0, 1),
+      color 180ms cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+
+/* Tabular numerals helper */
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Clean Material 3 custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--m3-outline) 35%, transparent);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--m3-outline) 55%, transparent);
+}
+
+/* Material 3 range slider */
+input[type="range"].m3-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--m3-surface-highest);
+  cursor: pointer;
+}
+input[type="range"].m3-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--m3-primary);
+  border: 2px solid var(--m3-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+input[type="range"].m3-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.16);
+}
+input[type="range"].m3-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--m3-primary);
+  border: 2px solid var(--m3-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
