@@ -71,6 +71,12 @@ import {
   type BridgeConfig,
   type BridgeHealth,
 } from './services/bridgeClient';
+import {
+  fileToBase64,
+  getNativeKde,
+  KDE_SPECIAL_KEYS,
+} from './services/nativeKdeConnect';
+import { IMG_ALBUM_HORIZON } from './data/initialState';
 
 function loadStored<T>(key: string, fallback: T): T {
   try {
@@ -180,6 +186,12 @@ export default function App() {
   const [bridgeHealth, setBridgeHealth] = useState<BridgeHealth | null>(null);
   const [bridgeError, setBridgeError] = useState<string | null>(null);
   const [bridgeConnecting, setBridgeConnecting] = useState<boolean>(false);
+  const [nativeActive, setNativeActive] = useState<boolean>(false);
+  const [nativeInfo, setNativeInfo] = useState<{
+    deviceId: string;
+    deviceName: string;
+    tcpPort: number;
+  } | null>(null);
   const isOnline = useOnlineStatus();
   const simSampleIdx = useRef(0);
   const ringIntervalRef = useRef<number | null>(null);
@@ -297,6 +309,272 @@ export default function App() {
       // ignore storage errors
     }
   }, [bridgeConfig]);
+
+  // Auto-start native Android KDE Connect protocol engine when running inside the APK
+  useEffect(() => {
+    const native = getNativeKde();
+    if (!native) return;
+
+    let cancelled = false;
+    const handles: Array<{ remove: () => Promise<void> }> = [];
+
+    const boot = async () => {
+      try {
+        const info = await native.startService();
+        if (cancelled) return;
+        setNativeActive(true);
+        setNativeInfo({
+          deviceId: info.deviceId,
+          deviceName: info.deviceName,
+          tcpPort: info.tcpPort,
+        });
+        setLocalDeviceName(info.deviceName);
+        pushToast(
+          language === 'bn' ? 'KDE Connect চালু হয়েছে' : 'KDE Connect LAN service ready',
+          `${info.deviceName} · port ${info.tcpPort}`
+        );
+
+        const existing = await native.getDevices();
+        if (!cancelled && Array.isArray(existing.devices) && existing.devices.length > 0) {
+          setDevices(existing.devices);
+          const first = existing.devices.find((d) => d.paired) ?? existing.devices[0];
+          setActiveDeviceId(first.id);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          pushToast(
+            'Native KDE Connect failed to start',
+            err instanceof Error ? err.message : undefined
+          );
+        }
+        return;
+      }
+
+      const add = async (event: string, fn: (data: Record<string, unknown>) => void) => {
+        const h = await native.addListener(event, fn);
+        handles.push(h);
+      };
+
+      await add('deviceFound', (data) => {
+        const dev = data as unknown as Device;
+        if (!dev.id) return;
+        setDevices((prev) => {
+          const rest = prev.filter((d) => d.id !== dev.id && !['pixel-9-pro', 'galaxy-tab-s9', 'thinkpad-x1', 'steam-deck', 'oneplus-12'].includes(d.id));
+          return [dev, ...rest];
+        });
+        setActiveDeviceId((cur) =>
+          ['pixel-9-pro', 'galaxy-tab-s9', 'thinkpad-x1'].includes(cur) ? dev.id : cur
+        );
+      });
+
+      await add('deviceLost', (data) => {
+        const lostId = String(data.id || '');
+        if (!lostId) return;
+        setDevices((prev) =>
+          prev.map((d) => (d.id === lostId ? { ...d, reachable: false, lastSeen: 'Offline' } : d))
+        );
+      });
+
+      await add('pairRequest', (data) => {
+        const devId = String(data.deviceId || '');
+        const devName = String(data.deviceName || 'Fedora PC');
+        const key = String(data.verificationKey || '');
+        pushToast(
+          language === 'bn' ? `${devName} পেয়ার করতে চায়` : `Pair request from ${devName}`,
+          key ? `Key: ${key}` : undefined,
+          language === 'bn' ? 'গ্রহণ করুন' : 'Accept',
+          () => {
+            native.sendPair({ deviceId: devId, pair: true }).catch(() => undefined);
+          }
+        );
+      });
+
+      await add('pairState', (data) => {
+        const devId = String(data.deviceId || '');
+        const paired = Boolean(data.paired);
+        setDevices((prev) => prev.map((d) => (d.id === devId ? { ...d, paired } : d)));
+        if (paired) setActiveDeviceId(devId);
+      });
+
+      await add('batteryUpdate', (data) => {
+        const devId = String(data.deviceId || '');
+        const battery = Number(data.battery ?? -1);
+        const charging = Boolean(data.charging);
+        if (battery < 0) return;
+        setDevices((prev) =>
+          prev.map((d) => (d.id === devId ? { ...d, battery, charging } : d))
+        );
+      });
+
+      await add('lockUpdate', (data) => {
+        const devId = String(data.deviceId || '');
+        const locked = Boolean(data.locked);
+        setDevices((prev) => prev.map((d) => (d.id === devId ? { ...d, locked } : d)));
+      });
+
+      await add('pingReceived', (data) => {
+        pushToast('Ping received', String(data.message || 'Ping!'));
+      });
+
+      await add('clipboardUpdate', (data) => {
+        const content = String(data.content || '');
+        const source = String(data.source || 'Fedora PC');
+        const dir = data.direction === 'local' ? 'local' : 'incoming';
+        if (!content) return;
+        setClipboard((prev) => {
+          if (prev[0]?.content === content) return prev;
+          return [
+            {
+              id: `clip-nat-${Date.now()}`,
+              content,
+              kind: classifyClipboard(content),
+              sourceDeviceId: String(data.deviceId || 'native'),
+              sourceDeviceName: source,
+              direction: dir,
+              timestamp: nowTimeLabel(),
+              pinned: false,
+            },
+            ...prev.slice(0, 49),
+          ];
+        });
+      });
+
+      await add('mprisUpdate', (data) => {
+        const playerList = data.playerList as string[] | undefined;
+        if (Array.isArray(playerList) && playerList.length > 0) {
+          setTracks((prev) =>
+            playerList.map((playerName, idx) => {
+              const existing = prev.find((tr) => tr.player === playerName);
+              if (existing) return existing;
+              return {
+                id: `mpris-${playerName}`,
+                player: playerName as MediaTrack['player'],
+                title: idx === 0 ? 'Waiting for playback' : playerName,
+                artist: 'Fedora Media',
+                album: playerName,
+                durationSec: 180,
+                positionSec: 0,
+                playing: false,
+                shuffle: false,
+                repeat: 'off',
+                coverUrl: IMG_ALBUM_HORIZON,
+                volume: 70,
+              };
+            })
+          );
+          setActiveTrackId(`mpris-${playerList[0]}`);
+          native.sendMprisAction({
+            deviceId: String(data.deviceId || ''),
+            player: playerList[0],
+            requestNowPlaying: true,
+          }).catch(() => undefined);
+          return;
+        }
+        const player = String(data.player || '');
+        if (!player) return;
+        const lengthMs = Number(data.length ?? 0);
+        const posMs = Number(data.pos ?? 0);
+        setTracks((prev) => {
+          const id = `mpris-${player}`;
+          const exists = prev.some((tr) => tr.id === id);
+          const updated: MediaTrack = {
+            id,
+            player: player as MediaTrack['player'],
+            title: String(data.title || data.nowPlaying || 'Unknown title'),
+            artist: String(data.artist || ''),
+            album: String(data.album || player),
+            durationSec: lengthMs > 0 ? Math.round(lengthMs / 1000) : 180,
+            positionSec: posMs > 0 ? Math.round(posMs / 1000) : 0,
+            playing: Boolean(data.isPlaying),
+            shuffle: Boolean(data.shuffle),
+            repeat:
+              data.loopStatus === 'Track'
+                ? 'one'
+                : data.loopStatus === 'Playlist'
+                  ? 'all'
+                  : 'off',
+            coverUrl: IMG_ALBUM_HORIZON,
+            volume: typeof data.volume === 'number' ? data.volume : 70,
+          };
+          return exists
+            ? prev.map((tr) => (tr.id === id ? { ...tr, ...updated } : tr))
+            : [updated, ...prev];
+        });
+      });
+
+      await add('systemVolumeUpdate', (data) => {
+        const sinkList = data.sinkList as Array<Record<string, unknown>> | undefined;
+        if (!Array.isArray(sinkList)) return;
+        setSinks(
+          sinkList.map((s) => {
+            const maxVol = Number(s.maxVolume ?? 65536) || 65536;
+            const rawVol = Number(s.volume ?? 0);
+            const name = String(s.name || 'output');
+            return {
+              id: name,
+              name: String(s.description || name),
+              description: name,
+              volume: Math.round((rawVol / maxVol) * 100),
+              muted: Boolean(s.muted),
+              isDefault: Boolean(s.enabled),
+              kind: /head|ear/i.test(String(s.description || ''))
+                ? 'headphones'
+                : /blue|bt|xm/i.test(String(s.description || ''))
+                  ? 'bluetooth'
+                  : 'speakers',
+            };
+          })
+        );
+      });
+
+      await add('commandsUpdate', (data) => {
+        const rawList = data.commandList;
+        if (!rawList) return;
+        try {
+          const parsed = typeof rawList === 'string' ? JSON.parse(rawList) : rawList;
+          const entries = Object.entries(parsed as Record<string, { name: string; command: string }>);
+          if (entries.length === 0) return;
+          setCommands(
+            entries.map(([key, val]) => ({
+              id: `rc-${key}`,
+              remoteKey: key,
+              name: String(val.name || 'Command'),
+              command: String(val.command || ''),
+              category: 'Custom',
+            }))
+          );
+        } catch {
+          // ignore malformed command list
+        }
+      });
+
+      await add('notificationReceived', (data) => {
+        if (data.isCancel) {
+          const notifId = String(data.id || '');
+          setNotifications((prev) => prev.filter((n) => n.id !== notifId));
+          return;
+        }
+        const item: NotificationItem = {
+          id: String(data.id || Date.now()),
+          app: String(data.app || 'System'),
+          title: String(data.title || 'Notification'),
+          body: String(data.body || ''),
+          time: nowTimeLabel(),
+          deviceId: String(data.deviceId || ''),
+          deviceName: String(data.deviceName || 'Fedora PC'),
+          replyable: Boolean(data.replyable),
+          requestReplyId: data.requestReplyId ? String(data.requestReplyId) : undefined,
+        };
+        setNotifications((prev) => [item, ...prev.filter((n) => n.id !== item.id)]);
+      });
+    };
+
+    boot();
+    return () => {
+      cancelled = true;
+      handles.forEach((h) => h.remove().catch(() => undefined));
+    };
+  }, [language, pushToast]);
 
   // Subscribe to real PC Bridge SSE events for live auto clipboard sync
   useEffect(() => {
@@ -453,7 +731,12 @@ export default function App() {
       } else {
         stopRingTone();
         setRingingDeviceId(device.id);
-        if (bridgeConnected) {
+        const native = getNativeKde();
+        if (native && nativeActive) {
+          native.ringDevice({ deviceId: device.id }).catch((err) =>
+            pushToast('Ring failed', err instanceof Error ? err.message : undefined)
+          );
+        } else if (bridgeConnected) {
           bridgeRing(bridgeConfig, device.id).catch((err) =>
             pushToast('Ring failed', err instanceof Error ? err.message : undefined)
           );
@@ -469,7 +752,7 @@ export default function App() {
         );
       }
     },
-    [ringingDeviceId, stopRingTone, playChime, pushToast, language, t, bridgeConnected, bridgeConfig]
+    [ringingDeviceId, stopRingTone, playChime, pushToast, language, t, nativeActive, bridgeConnected, bridgeConfig]
   );
 
   const handleCopyText = useCallback(
@@ -505,7 +788,10 @@ export default function App() {
       };
       setClipboard((prev) => [item, ...prev.slice(0, 49)]);
       navigator.clipboard?.writeText(content).catch(() => undefined);
-      if (bridgeConnected) {
+      const native = getNativeKde();
+      if (native && nativeActive) {
+        native.sendClipboard({ deviceId: activeDevice.id, content }).catch(() => undefined);
+      } else if (bridgeConnected) {
         bridgePushClipboard(bridgeConfig, activeDevice.id, content).catch(() => undefined);
       }
       pushToast(
@@ -515,7 +801,7 @@ export default function App() {
         content.slice(0, 60)
       );
     },
-    [ignoreSensitive, localDeviceName, activeDevice.id, activeDevice.name, pushToast, language, t, bridgeConnected, bridgeConfig]
+    [ignoreSensitive, localDeviceName, activeDevice.id, activeDevice.name, pushToast, language, t, nativeActive, bridgeConnected, bridgeConfig]
   );
 
   const handleReadSystemClipboard = useCallback(async () => {
@@ -620,6 +906,39 @@ export default function App() {
         };
         setTransfers((prev) => [entry, ...prev]);
 
+        const native = getNativeKde();
+        if (native && nativeActive) {
+          fileToBase64(file)
+            .then((base64) =>
+              native.shareFile({
+                deviceId: activeDevice.id,
+                filename: file.name,
+                base64,
+              })
+            )
+            .then(() => {
+              setTransfers((prev) =>
+                prev.map((tr) =>
+                  tr.id === id ? { ...tr, progress: 100, status: 'completed' } : tr
+                )
+              );
+              pushToast(
+                language === 'bn' ? 'ফাইল পাঠানো সম্পন্ন' : 'Transfer complete',
+                `${file.name} → ${activeDevice.name}`
+              );
+            })
+            .catch((err) => {
+              setTransfers((prev) =>
+                prev.map((tr) => (tr.id === id ? { ...tr, status: 'cancelled' } : tr))
+              );
+              pushToast(
+                language === 'bn' ? 'ফাইল পাঠানো ব্যর্থ' : 'Transfer failed',
+                err instanceof Error ? err.message : undefined
+              );
+            });
+          return;
+        }
+
         if (bridgeConnected) {
           bridgeShareFile(bridgeConfig, activeDevice.id, file)
             .then(() => {
@@ -668,12 +987,17 @@ export default function App() {
         }, 280);
       });
     },
-    [activeDevice.id, activeDevice.name, pushToast, language, bridgeConnected, bridgeConfig]
+    [activeDevice.id, activeDevice.name, pushToast, language, nativeActive, bridgeConnected, bridgeConfig]
   );
 
   const handleSendUrl = useCallback(
     (url: string) => {
-      if (bridgeConnected) {
+      const native = getNativeKde();
+      if (native && nativeActive) {
+        native.shareUrl({ deviceId: activeDevice.id, url }).catch((err) =>
+          pushToast('Share URL failed', err instanceof Error ? err.message : undefined)
+        );
+      } else if (bridgeConnected) {
         bridgeShareUrl(bridgeConfig, activeDevice.id, url).catch((err) =>
           pushToast('Share URL failed', err instanceof Error ? err.message : undefined)
         );
@@ -698,12 +1022,17 @@ export default function App() {
         url
       );
     },
-    [activeDevice.id, activeDevice.name, pushToast, language, bridgeConnected, bridgeConfig]
+    [activeDevice.id, activeDevice.name, pushToast, language, nativeActive, bridgeConnected, bridgeConfig]
   );
 
   const handlePairDevice = useCallback(
     (id: string) => {
-      if (bridgeConnected) {
+      const native = getNativeKde();
+      if (native && nativeActive) {
+        native.sendPair({ deviceId: id, pair: true }).catch((err) =>
+          pushToast('Pair failed', err instanceof Error ? err.message : undefined)
+        );
+      } else if (bridgeConnected) {
         bridgePair(bridgeConfig, id).catch((err) =>
           pushToast('Pair failed', err instanceof Error ? err.message : undefined)
         );
@@ -718,12 +1047,17 @@ export default function App() {
         dev?.name
       );
     },
-    [devices, pushToast, language, bridgeConnected, bridgeConfig]
+    [devices, pushToast, language, nativeActive, bridgeConnected, bridgeConfig]
   );
 
   const handleUnpairDevice = useCallback(
     (id: string) => {
-      if (bridgeConnected) {
+      const native = getNativeKde();
+      if (native && nativeActive) {
+        native.sendPair({ deviceId: id, pair: false }).catch((err) =>
+          pushToast('Unpair failed', err instanceof Error ? err.message : undefined)
+        );
+      } else if (bridgeConnected) {
         bridgeUnpair(bridgeConfig, id).catch((err) =>
           pushToast('Unpair failed', err instanceof Error ? err.message : undefined)
         );
@@ -741,13 +1075,37 @@ export default function App() {
         dev?.name
       );
     },
-    [devices, activeDeviceId, pushToast, language, bridgeConnected, bridgeConfig]
+    [devices, activeDeviceId, pushToast, language, nativeActive, bridgeConnected, bridgeConfig]
   );
 
   const handleRunCommand = useCallback(
     (id: string) => {
       setRunningCommandId(id);
       const cmd = commands.find((c) => c.id === id);
+      const native = getNativeKde();
+      if (native && nativeActive && cmd?.remoteKey) {
+        native
+          .runCommand({ deviceId: activeDevice.id, key: cmd.remoteKey })
+          .then(() => {
+            setRunningCommandId(null);
+            setCommands((prev) =>
+              prev.map((c) =>
+                c.id === id
+                  ? { ...c, lastOutput: `Sent to ${activeDevice.name}`, lastRunAt: nowTimeLabel() }
+                  : c
+              )
+            );
+            pushToast(
+              language === 'bn' ? 'কমান্ড পাঠানো হয়েছে' : 'Command sent',
+              cmd.name
+            );
+          })
+          .catch((err) => {
+            setRunningCommandId(null);
+            pushToast('Command failed', err instanceof Error ? err.message : undefined);
+          });
+        return;
+      }
       window.setTimeout(() => {
         setRunningCommandId(null);
         const output = `Executed on ${activeDevice.name} (exit 0)`;
@@ -762,7 +1120,7 @@ export default function App() {
         );
       }, 600);
     },
-    [commands, activeDevice.name, pushToast, language]
+    [commands, activeDevice.id, activeDevice.name, pushToast, language, nativeActive]
   );
 
   const handleCycleTheme = useCallback(() => {
@@ -794,15 +1152,19 @@ export default function App() {
       case 'storage':
         return t.storage.subtitle;
       case 'connect':
-        return bridgeConnected && bridgeHealth
-          ? `${bridgeHealth.hostname} · ${t.common.connected}`
-          : language === 'bn'
-            ? 'পুরোনো পিসির KDE Connect-এর সাথে সংযোগ'
-            : 'Bridge to native KDE Connect on your PC';
+        return nativeActive
+          ? `${nativeInfo?.deviceName ?? 'Android'} · ${
+              language === 'bn' ? 'নেটিভ LAN চালু' : 'Native LAN active'
+            }`
+          : bridgeConnected && bridgeHealth
+            ? `${bridgeHealth.hostname} · ${t.common.connected}`
+            : language === 'bn'
+              ? 'পুরোনো পিসির KDE Connect-এর সাথে সংযোগ'
+              : 'Bridge to native KDE Connect on your PC';
       case 'settings':
         return t.settings.subtitle;
     }
-  }, [activeSection, activeDevice.name, activeDevice.reachable, autoClipboardSync, bridgeConnected, bridgeHealth, language, t]);
+  }, [activeSection, activeDevice.name, activeDevice.reachable, autoClipboardSync, nativeActive, nativeInfo, bridgeConnected, bridgeHealth, language, t]);
 
   const pageTitle = activeSection === 'overview' ? t.nav.overview : t.nav[activeSection];
 
@@ -924,7 +1286,12 @@ export default function App() {
                     ringingDeviceId={ringingDeviceId}
                     onToggleRing={handleToggleRing}
                     onSendPing={(dev) => {
-                      if (bridgeConnected) {
+                      const native = getNativeKde();
+                      if (native && nativeActive) {
+                        native.sendPing({ deviceId: dev.id, message: 'Ping from KDE Connect' }).catch((err) =>
+                          pushToast('Ping failed', err instanceof Error ? err.message : undefined)
+                        );
+                      } else if (bridgeConnected) {
                         bridgePing(bridgeConfig, dev.id).catch((err) =>
                           pushToast('Ping failed', err instanceof Error ? err.message : undefined)
                         );
@@ -935,7 +1302,12 @@ export default function App() {
                       );
                     }}
                     onToggleLock={(dev) => {
-                      if (bridgeConnected && !dev.locked) {
+                      const native = getNativeKde();
+                      if (native && nativeActive) {
+                        native.setLock({ deviceId: dev.id, locked: !dev.locked }).catch((err) =>
+                          pushToast('Lock failed', err instanceof Error ? err.message : undefined)
+                        );
+                      } else if (bridgeConnected && !dev.locked) {
                         bridgeLock(bridgeConfig, dev.id).catch((err) =>
                           pushToast('Lock failed', err instanceof Error ? err.message : undefined)
                         );
@@ -961,7 +1333,15 @@ export default function App() {
                     onSyncClipboardNow={handleSimulateIncomingClipboard}
                     onCopyText={handleCopyText}
                     onRefreshDiscovery={() => {
-                      if (bridgeConnected) {
+                      const native = getNativeKde();
+                      if (native && nativeActive) {
+                        native.refreshDiscovery().catch(() => undefined);
+                        pushToast(
+                          language === 'bn'
+                            ? 'Wi-Fi-এ Fedora/PC খোঁজা হচ্ছে'
+                            : 'Scanning Wi-Fi for KDE Connect PCs'
+                        );
+                      } else if (bridgeConnected) {
                         handleSyncBridgeDevices();
                       } else {
                         pushToast(
@@ -1029,6 +1409,38 @@ export default function App() {
                   <RemoteInputView
                     activeDevice={activeDevice}
                     onEmitEvent={(label) => pushToast(label)}
+                    onMousepadAction={(payload) => {
+                      const native = getNativeKde();
+                      if (!native || !nativeActive) return;
+                      if (payload.shortcut) {
+                        const mapped = KDE_SPECIAL_KEYS[payload.shortcut];
+                        if (mapped) {
+                          native
+                            .sendMousepad({ deviceId: activeDevice.id, ...mapped })
+                            .catch(() => undefined);
+                        }
+                        return;
+                      }
+                      native
+                        .sendMousepad({
+                          deviceId: activeDevice.id,
+                          dx: payload.dx,
+                          dy: payload.dy,
+                          singleclick: payload.singleclick,
+                          rightclick: payload.rightclick,
+                          middleclick: payload.middleclick,
+                          scroll: payload.scroll,
+                          key: payload.key,
+                        })
+                        .catch(() => undefined);
+                    }}
+                    onPresenterAction={(payload) => {
+                      const native = getNativeKde();
+                      if (!native || !nativeActive) return;
+                      native
+                        .sendPresenter({ deviceId: activeDevice.id, ...payload })
+                        .catch(() => undefined);
+                    }}
                     t={t}
                   />
                 )}
@@ -1037,73 +1449,198 @@ export default function App() {
                   <MediaView
                     tracks={tracks}
                     activeTrackId={activeTrackId}
-                    onSelectTrack={setActiveTrackId}
-                    onTogglePlay={() =>
+                    onSelectTrack={(id) => {
+                      setActiveTrackId(id);
+                      const native = getNativeKde();
+                      const target = tracks.find((tr) => tr.id === id);
+                      if (native && nativeActive && target) {
+                        native
+                          .sendMprisAction({
+                            deviceId: activeDevice.id,
+                            player: target.player,
+                            requestNowPlaying: true,
+                          })
+                          .catch(() => undefined);
+                      }
+                    }}
+                    onTogglePlay={() => {
+                      const native = getNativeKde();
+                      if (native && nativeActive) {
+                        native
+                          .sendMprisAction({
+                            deviceId: activeDevice.id,
+                            player: activeTrack.player,
+                            action: 'PlayPause',
+                          })
+                          .catch(() => undefined);
+                      }
                       setTracks((prev) =>
                         prev.map((tr) =>
                           tr.id === activeTrackId ? { ...tr, playing: !tr.playing } : tr
                         )
-                      )
-                    }
+                      );
+                    }}
                     onPrevTrack={() => {
+                      const native = getNativeKde();
+                      if (native && nativeActive) {
+                        native
+                          .sendMprisAction({
+                            deviceId: activeDevice.id,
+                            player: activeTrack.player,
+                            action: 'Previous',
+                          })
+                          .catch(() => undefined);
+                        return;
+                      }
                       const idx = tracks.findIndex((tr) => tr.id === activeTrackId);
                       const prevTrack = tracks[(idx - 1 + tracks.length) % tracks.length];
                       setActiveTrackId(prevTrack.id);
                     }}
                     onNextTrack={() => {
+                      const native = getNativeKde();
+                      if (native && nativeActive) {
+                        native
+                          .sendMprisAction({
+                            deviceId: activeDevice.id,
+                            player: activeTrack.player,
+                            action: 'Next',
+                          })
+                          .catch(() => undefined);
+                        return;
+                      }
                       const idx = tracks.findIndex((tr) => tr.id === activeTrackId);
                       const next = tracks[(idx + 1) % tracks.length];
                       setActiveTrackId(next.id);
                     }}
-                    onSeek={(sec) =>
+                    onSeek={(sec) => {
+                      const native = getNativeKde();
+                      if (native && nativeActive) {
+                        native
+                          .sendMprisAction({
+                            deviceId: activeDevice.id,
+                            player: activeTrack.player,
+                            SetPosition: sec * 1000,
+                          })
+                          .catch(() => undefined);
+                      }
                       setTracks((prev) =>
                         prev.map((tr) =>
                           tr.id === activeTrackId ? { ...tr, positionSec: sec } : tr
                         )
-                      )
-                    }
-                    onToggleShuffle={() =>
+                      );
+                    }}
+                    onToggleShuffle={() => {
+                      const native = getNativeKde();
+                      if (native && nativeActive) {
+                        native
+                          .sendMprisAction({
+                            deviceId: activeDevice.id,
+                            player: activeTrack.player,
+                            setShuffle: !activeTrack.shuffle,
+                          })
+                          .catch(() => undefined);
+                      }
                       setTracks((prev) =>
                         prev.map((tr) =>
                           tr.id === activeTrackId ? { ...tr, shuffle: !tr.shuffle } : tr
                         )
-                      )
-                    }
-                    onCycleRepeat={() =>
+                      );
+                    }}
+                    onCycleRepeat={() => {
+                      const nextLoop =
+                        activeTrack.repeat === 'off'
+                          ? 'all'
+                          : activeTrack.repeat === 'all'
+                            ? 'one'
+                            : 'off';
+                      const native = getNativeKde();
+                      if (native && nativeActive) {
+                        native
+                          .sendMprisAction({
+                            deviceId: activeDevice.id,
+                            player: activeTrack.player,
+                            setLoopStatus:
+                              nextLoop === 'one'
+                                ? 'Track'
+                                : nextLoop === 'all'
+                                  ? 'Playlist'
+                                  : 'None',
+                          })
+                          .catch(() => undefined);
+                      }
                       setTracks((prev) =>
-                        prev.map((tr) => {
-                          if (tr.id !== activeTrackId) return tr;
-                          const next =
-                            tr.repeat === 'off' ? 'all' : tr.repeat === 'all' ? 'one' : 'off';
-                          return { ...tr, repeat: next };
-                        })
-                      )
-                    }
-                    onTrackVolume={(vol) =>
+                        prev.map((tr) =>
+                          tr.id === activeTrackId ? { ...tr, repeat: nextLoop } : tr
+                        )
+                      );
+                    }}
+                    onTrackVolume={(vol) => {
+                      const native = getNativeKde();
+                      if (native && nativeActive) {
+                        native
+                          .sendMprisAction({
+                            deviceId: activeDevice.id,
+                            player: activeTrack.player,
+                            setVolume: vol,
+                          })
+                          .catch(() => undefined);
+                      }
                       setTracks((prev) =>
                         prev.map((tr) =>
                           tr.id === activeTrackId ? { ...tr, volume: vol } : tr
                         )
-                      )
-                    }
+                      );
+                    }}
                     sinks={sinks}
-                    onSinkVolume={(id, volume) =>
+                    onSinkVolume={(id, volume) => {
+                      const native = getNativeKde();
+                      if (native && nativeActive) {
+                        native
+                          .sendSystemVolume({
+                            deviceId: activeDevice.id,
+                            name: id,
+                            volume: Math.round((volume / 100) * 65536),
+                          })
+                          .catch(() => undefined);
+                      }
                       setSinks((prev) =>
                         prev.map((s) => (s.id === id ? { ...s, volume, muted: volume === 0 } : s))
-                      )
-                    }
-                    onToggleSinkMute={(id) =>
+                      );
+                    }}
+                    onToggleSinkMute={(id) => {
+                      const target = sinks.find((s) => s.id === id);
+                      const nextMuted = target ? !target.muted : true;
+                      const native = getNativeKde();
+                      if (native && nativeActive) {
+                        native
+                          .sendSystemVolume({
+                            deviceId: activeDevice.id,
+                            name: id,
+                            muted: nextMuted,
+                          })
+                          .catch(() => undefined);
+                      }
                       setSinks((prev) =>
-                        prev.map((s) => (s.id === id ? { ...s, muted: !s.muted } : s))
-                      )
-                    }
-                    onSetDefaultSink={(id) =>
+                        prev.map((s) => (s.id === id ? { ...s, muted: nextMuted } : s))
+                      );
+                    }}
+                    onSetDefaultSink={(id) => {
+                      const native = getNativeKde();
+                      if (native && nativeActive) {
+                        native
+                          .sendSystemVolume({
+                            deviceId: activeDevice.id,
+                            name: id,
+                            enabled: true,
+                          })
+                          .catch(() => undefined);
+                      }
                       setSinks((prev) =>
                         prev.map((s) =>
                           s.kind === 'mic' ? s : { ...s, isDefault: s.id === id }
                         )
-                      )
-                    }
+                      );
+                    }}
                     t={t}
                   />
                 )}
@@ -1117,6 +1654,17 @@ export default function App() {
                     }
                     onClearAll={() => setNotifications([])}
                     onReply={(id, text) => {
+                      const target = notifications.find((n) => n.id === id);
+                      const native = getNativeKde();
+                      if (native && nativeActive && target?.requestReplyId) {
+                        native
+                          .replyNotification({
+                            deviceId: target.deviceId || activeDevice.id,
+                            requestReplyId: target.requestReplyId,
+                            message: text,
+                          })
+                          .catch(() => undefined);
+                      }
                       setNotifications((prev) =>
                         prev.map((n) => (n.id === id ? { ...n, repliedText: text } : n))
                       );
@@ -1253,6 +1801,33 @@ export default function App() {
                 {activeSection === 'connect' && (
                   <ConnectPCView
                     language={language}
+                    nativeActive={nativeActive}
+                    nativeInfo={nativeInfo}
+                    onNativeRefresh={() => {
+                      const native = getNativeKde();
+                      native?.refreshDiscovery().catch(() => undefined);
+                      pushToast(
+                        language === 'bn'
+                          ? 'Wi-Fi-এ Fedora/PC খোঁজা হচ্ছে'
+                          : 'Scanning Wi-Fi for KDE Connect PCs'
+                      );
+                    }}
+                    onNativeAddIp={(ip) => {
+                      const native = getNativeKde();
+                      native
+                        ?.addCustomIp({ ip })
+                        .then(() =>
+                          pushToast(
+                            language === 'bn'
+                              ? 'PC IP যোগ করা হয়েছে'
+                              : 'Sent direct identity to PC',
+                            ip
+                          )
+                        )
+                        .catch((err) =>
+                          pushToast('Add IP failed', err instanceof Error ? err.message : undefined)
+                        );
+                    }}
                     bridgeConfig={bridgeConfig}
                     bridgeConnected={bridgeConnected}
                     bridgeHealth={bridgeHealth}
@@ -1274,7 +1849,13 @@ export default function App() {
                     language={language}
                     onChangeLanguage={setLanguage}
                     localDeviceName={localDeviceName}
-                    onChangeLocalDeviceName={setLocalDeviceName}
+                    onChangeLocalDeviceName={(name) => {
+                      setLocalDeviceName(name);
+                      const native = getNativeKde();
+                      if (native && nativeActive && name.trim()) {
+                        native.setDeviceName({ name: name.trim() }).catch(() => undefined);
+                      }
+                    }}
                     discoverable={discoverable}
                     onToggleDiscoverable={setDiscoverable}
                     compactMode={compactMode}

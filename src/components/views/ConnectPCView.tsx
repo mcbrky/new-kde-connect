@@ -18,6 +18,10 @@ import { PWAInstallButton } from '../PWAInstallButton';
 
 interface ConnectPCViewProps {
   language: Language;
+  nativeActive: boolean;
+  nativeInfo: { deviceId: string; deviceName: string; tcpPort: number } | null;
+  onNativeRefresh: () => void;
+  onNativeAddIp: (ip: string) => void;
   bridgeConfig: BridgeConfig;
   bridgeConnected: boolean;
   bridgeHealth: BridgeHealth | null;
@@ -33,6 +37,10 @@ const RUN_CMD = 'node kdeconnect-bridge.mjs';
 
 export function ConnectPCView({
   language,
+  nativeActive,
+  nativeInfo,
+  onNativeRefresh,
+  onNativeAddIp,
   bridgeConfig,
   bridgeConnected,
   bridgeHealth,
@@ -45,6 +53,7 @@ export function ConnectPCView({
 }: ConnectPCViewProps) {
   const [url, setUrl] = useState(bridgeConfig.url || 'http://192.168.1.10:1765');
   const [token, setToken] = useState(bridgeConfig.token || '');
+  const [customIp, setCustomIp] = useState('');
   const [copied, setCopied] = useState(false);
 
   const isBn = language === 'bn';
@@ -67,7 +76,82 @@ export function ConnectPCView({
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
+      {/* Native Direct KDE Connect LAN Card (Active inside Android APK) */}
+      {nativeActive && (
+        <section className="rounded-[28px] bg-m3-surface p-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-m3-primary-container text-m3-on-primary-container">
+                <ShieldCheck className="h-6 w-6" />
+              </span>
+              <div>
+                <h2 className="text-base font-semibold text-m3-on-surface">
+                  {isBn
+                    ? 'নেটিভ KDE Connect প্রোটোকল চালু'
+                    : 'Native KDE Connect protocol active'}
+                </h2>
+                <p className="mt-1 text-sm text-m3-on-surface-variant">
+                  {isBn
+                    ? `কোনো ব্রিজ স্ক্রিপ্ট ছাড়াই একই Wi-Fi-এ থাকা Fedora/PC-এর KDE Connect-এর সাথে সরাসরি যুক্ত হবে (UDP/TCP পোর্ট ${nativeInfo?.tcpPort ?? 1716})।`
+                    : `Directly discovers and pairs with Fedora / Linux / Windows KDE Connect over LAN (UDP/TCP port ${nativeInfo?.tcpPort ?? 1716}) — no bridge script required.`}
+                </p>
+                {nativeInfo && (
+                  <p className="mt-1.5 font-mono text-xs text-m3-on-surface-variant">
+                    {nativeInfo.deviceName} · {nativeInfo.deviceId.slice(0, 12)}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onNativeRefresh}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full bg-m3-primary px-5 py-2 text-xs font-medium text-m3-on-primary cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{isBn ? 'নেটওয়ার্ক স্ক্যান করুন' : 'Scan Wi-Fi'}</span>
+            </button>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!customIp.trim()) return;
+              onNativeAddIp(customIp.trim());
+              setCustomIp('');
+            }}
+            className="mt-5 flex flex-col gap-3 border-t border-m3-outline-variant/60 pt-5 sm:flex-row sm:items-center"
+          >
+            <input
+              type="text"
+              value={customIp}
+              onChange={(e) => setCustomIp(e.target.value)}
+              placeholder={
+                isBn
+                  ? 'Fedora / PC IP লিখুন (যেমন 192.168.1.10)'
+                  : 'Add Fedora / PC by IP (e.g. 192.168.1.10)'
+              }
+              className="flex-1 rounded-full bg-m3-surface-low px-4 py-2.5 font-mono text-xs text-m3-on-surface placeholder:text-m3-on-surface-variant/75 focus:bg-m3-surface-container focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!customIp.trim()}
+              className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-full bg-m3-primary-container px-5 py-2 text-xs font-medium text-m3-on-primary-container disabled:opacity-45 cursor-pointer whitespace-nowrap"
+            >
+              {isBn ? 'সরাসরি যুক্ত করুন' : 'Add PC by IP'}
+            </button>
+          </form>
+
+          <p className="mt-3 text-xs text-m3-on-surface-variant">
+            {isBn
+              ? 'Fedora টিপস: ফায়ারওয়ালে ports 1714-1764 (TCP ও UDP) চালু থাকতে হবে (sudo firewall-cmd --add-service=kdeconnect --permanent && sudo firewall-cmd --reload)।'
+              : 'Fedora tip: make sure KDE Connect firewall ports 1714–1764 (TCP/UDP) are open: sudo firewall-cmd --add-service=kdeconnect --permanent && sudo firewall-cmd --reload'}
+          </p>
+        </section>
+      )}
+
       {/* Install as Phone App Card */}
+      {!nativeActive && (
       <section className="flex flex-col gap-4 rounded-[28px] bg-m3-surface p-6 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-4">
           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-m3-primary-container text-m3-on-primary-container">
@@ -88,6 +172,7 @@ export function ConnectPCView({
           <PWAInstallButton language={language} variant="primary" showFallbackHint />
         </div>
       </section>
+      )}
 
       {/* Live PC Bridge Connection Form */}
       <section className="rounded-[28px] bg-m3-surface p-6">

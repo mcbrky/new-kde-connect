@@ -102,6 +102,7 @@ export interface NotificationItem {
   muted?: boolean;
   read?: boolean;
   repliedText?: string;
+  requestReplyId?: string;
 }
 
 export interface SmsMessage {
@@ -127,6 +128,7 @@ export interface RemoteCommand {
   category: 'System' | 'Audio & Display' | 'Utilities' | 'Custom';
   lastOutput?: string;
   lastRunAt?: string;
+  remoteKey?: string;
 }
 
 export interface FileEntry {

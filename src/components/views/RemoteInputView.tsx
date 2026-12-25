@@ -17,6 +17,17 @@ import { M3_EASE, M3SegmentedControl, M3Switch } from '../M3Controls';
 interface RemoteInputViewProps {
   activeDevice: Device;
   onEmitEvent: (label: string) => void;
+  onMousepadAction?: (payload: {
+    dx?: number;
+    dy?: number;
+    singleclick?: boolean;
+    rightclick?: boolean;
+    middleclick?: boolean;
+    scroll?: boolean;
+    key?: string;
+    shortcut?: string;
+  }) => void;
+  onPresenterAction?: (payload: { dx?: number; dy?: number; stop?: boolean }) => void;
   t: Translations;
 }
 
@@ -37,7 +48,13 @@ const SHORTCUTS = [
   'Mute',
 ];
 
-export function RemoteInputView({ activeDevice, onEmitEvent, t }: RemoteInputViewProps) {
+export function RemoteInputView({
+  activeDevice,
+  onEmitEvent,
+  onMousepadAction,
+  onPresenterAction,
+  t,
+}: RemoteInputViewProps) {
   const [tab, setTab] = useState<RemoteTab>('touchpad');
   const [sensitivity, setSensitivity] = useState(65);
   const [tapToClick, setTapToClick] = useState(true);
@@ -49,27 +66,40 @@ export function RemoteInputView({ activeDevice, onEmitEvent, t }: RemoteInputVie
   const [presenting, setPresenting] = useState(false);
   const [laser, setLaser] = useState<{ x: number; y: number } | null>(null);
   const padRef = useRef<HTMLDivElement>(null);
+  const lastPtrRef = useRef<{ x: number; y: number } | null>(null);
+  const lastLaserRef = useRef<{ x: number; y: number } | null>(null);
 
   const handlePadMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    setCursor({
-      x: Math.max(0, Math.min(rect.width, e.clientX - rect.left)),
-      y: Math.max(0, Math.min(rect.height, e.clientY - rect.top)),
-    });
+    const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+    setCursor({ x, y });
+    if (lastPtrRef.current) {
+      const mult = sensitivity / 45;
+      const dx = (x - lastPtrRef.current.x) * mult;
+      const dy = (y - lastPtrRef.current.y) * mult;
+      if (Math.abs(dx) > 0.3 || Math.abs(dy) > 0.3) {
+        onMousepadAction?.({ dx, dy });
+      }
+    }
+    lastPtrRef.current = { x, y };
   };
 
   const handlePadClick = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!tapToClick) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
+    lastPtrRef.current = { x, y };
+    if (!tapToClick) return;
     setRipple({ id: Date.now(), x, y });
+    onMousepadAction?.({ singleclick: true });
     onEmitEvent(`${t.remote.leftClick} click → ${activeDevice.name}`);
   };
 
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
     if (!textDraft.trim()) return;
+    onMousepadAction?.({ key: textDraft });
     onEmitEvent(`Typed "${textDraft.trim().slice(0, 32)}" → ${activeDevice.name}`);
     setTextDraft('');
   };
@@ -77,10 +107,16 @@ export function RemoteInputView({ activeDevice, onEmitEvent, t }: RemoteInputVie
   const handleLaserMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.buttons !== 1 && e.pointerType === 'mouse') return;
     const rect = e.currentTarget.getBoundingClientRect();
-    setLaser({
-      x: Math.max(0, Math.min(rect.width, e.clientX - rect.left)),
-      y: Math.max(0, Math.min(rect.height, e.clientY - rect.top)),
-    });
+    const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+    setLaser({ x, y });
+    if (lastLaserRef.current && rect.width > 0 && rect.height > 0) {
+      onPresenterAction?.({
+        dx: (x - lastLaserRef.current.x) / rect.width,
+        dy: (y - lastLaserRef.current.y) / rect.height,
+      });
+    }
+    lastLaserRef.current = { x, y };
   };
 
   return (
@@ -116,7 +152,13 @@ export function RemoteInputView({ activeDevice, onEmitEvent, t }: RemoteInputVie
               <div
                 ref={padRef}
                 onPointerMove={handlePadMove}
-                onPointerLeave={() => setCursor(null)}
+                onPointerLeave={() => {
+                  setCursor(null);
+                  lastPtrRef.current = null;
+                }}
+                onPointerUp={() => {
+                  lastPtrRef.current = null;
+                }}
                 onPointerDown={handlePadClick}
                 className="relative flex h-[300px] sm:h-[360px] select-none touch-none items-center justify-center overflow-hidden rounded-[24px] bg-m3-surface-container cursor-crosshair"
               >
@@ -151,9 +193,13 @@ export function RemoteInputView({ activeDevice, onEmitEvent, t }: RemoteInputVie
               <div
                 onWheel={(e) => {
                   const dir = e.deltaY > 0 ? 'down' : 'up';
+                  onMousepadAction?.({ scroll: true, dy: e.deltaY > 0 ? -40 : 40 });
                   onEmitEvent(`Scroll ${dir} → ${activeDevice.name}`);
                 }}
-                onClick={() => onEmitEvent(`Scroll step → ${activeDevice.name}`)}
+                onClick={() => {
+                  onMousepadAction?.({ scroll: true, dy: -40 });
+                  onEmitEvent(`Scroll step → ${activeDevice.name}`);
+                }}
                 className="flex h-12 sm:h-auto select-none flex-row sm:flex-col items-center justify-center gap-2 rounded-[20px] bg-m3-surface-container text-[11px] font-medium text-m3-on-surface-variant hover:bg-m3-surface-high transition-colors cursor-ns-resize"
               >
                 <span className="sm:[writing-mode:vertical-rl] sm:rotate-180">
@@ -164,14 +210,21 @@ export function RemoteInputView({ activeDevice, onEmitEvent, t }: RemoteInputVie
 
             {/* Mouse Buttons */}
             <div className="grid grid-cols-3 gap-2.5">
-              {[t.remote.leftClick, t.remote.middleClick, t.remote.rightClick].map((label) => (
+              {[
+                { label: t.remote.leftClick, payload: { singleclick: true } },
+                { label: t.remote.middleClick, payload: { middleclick: true } },
+                { label: t.remote.rightClick, payload: { rightclick: true } },
+              ].map((btn) => (
                 <button
-                  key={label}
+                  key={btn.label}
                   type="button"
-                  onClick={() => onEmitEvent(`${label} click → ${activeDevice.name}`)}
+                  onClick={() => {
+                    onMousepadAction?.(btn.payload);
+                    onEmitEvent(`${btn.label} click → ${activeDevice.name}`);
+                  }}
                   className="min-h-[48px] rounded-2xl bg-m3-surface-low text-sm font-medium text-m3-on-surface hover:bg-m3-surface-container active:scale-[0.98] transition-all cursor-pointer"
                 >
-                  {label}
+                  {btn.label}
                 </button>
               ))}
             </div>
@@ -247,7 +300,10 @@ export function RemoteInputView({ activeDevice, onEmitEvent, t }: RemoteInputVie
                   <button
                     key={key}
                     type="button"
-                    onClick={() => onEmitEvent(`Sent key [${key}] → ${activeDevice.name}`)}
+                    onClick={() => {
+                      onMousepadAction?.({ shortcut: key });
+                      onEmitEvent(`Sent key [${key}] → ${activeDevice.name}`);
+                    }}
                     className="min-h-[44px] rounded-2xl bg-m3-surface-low px-3 py-2 font-mono text-xs font-medium text-m3-on-surface hover:bg-m3-surface-container active:scale-[0.97] transition-all cursor-pointer whitespace-nowrap"
                   >
                     {key}
@@ -279,6 +335,7 @@ export function RemoteInputView({ activeDevice, onEmitEvent, t }: RemoteInputVie
                   type="button"
                   onClick={() => {
                     setPresenting((p) => !p);
+                    onMousepadAction?.({ shortcut: presenting ? 'Esc' : 'F5' });
                     onEmitEvent(
                       `${presenting ? 'Stopped' : 'Started'} slideshow → ${activeDevice.name}`
                     );
@@ -296,6 +353,7 @@ export function RemoteInputView({ activeDevice, onEmitEvent, t }: RemoteInputVie
                   type="button"
                   onClick={() => {
                     setBlanked((b) => !b);
+                    onMousepadAction?.({ key: 'b' });
                     onEmitEvent(`Toggled blank screen → ${activeDevice.name}`);
                   }}
                   className={`inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-xs font-medium cursor-pointer ${
@@ -314,8 +372,16 @@ export function RemoteInputView({ activeDevice, onEmitEvent, t }: RemoteInputVie
             <div
               onPointerMove={handleLaserMove}
               onPointerDown={handleLaserMove}
-              onPointerUp={() => setLaser(null)}
-              onPointerLeave={() => setLaser(null)}
+              onPointerUp={() => {
+                setLaser(null);
+                lastLaserRef.current = null;
+                onPresenterAction?.({ stop: true });
+              }}
+              onPointerLeave={() => {
+                setLaser(null);
+                lastLaserRef.current = null;
+                onPresenterAction?.({ stop: true });
+              }}
               className="relative flex h-[220px] select-none touch-none items-center justify-center overflow-hidden rounded-[24px] bg-m3-surface-container cursor-crosshair"
             >
               <p className="pointer-events-none text-xs text-m3-on-surface-variant px-4 text-center">
@@ -335,6 +401,7 @@ export function RemoteInputView({ activeDevice, onEmitEvent, t }: RemoteInputVie
                 type="button"
                 onClick={() => {
                   setSlide((s) => Math.max(1, s - 1));
+                  onMousepadAction?.({ shortcut: 'Left' });
                   onEmitEvent(`Previous slide → ${activeDevice.name}`);
                 }}
                 className="flex min-h-[76px] items-center justify-center gap-2 rounded-3xl bg-m3-surface-low text-base font-medium text-m3-on-surface hover:bg-m3-surface-container active:scale-[0.98] transition-all cursor-pointer"
@@ -346,6 +413,7 @@ export function RemoteInputView({ activeDevice, onEmitEvent, t }: RemoteInputVie
                 type="button"
                 onClick={() => {
                   setSlide((s) => s + 1);
+                  onMousepadAction?.({ shortcut: 'Right' });
                   onEmitEvent(`Next slide → ${activeDevice.name}`);
                 }}
                 className="flex min-h-[76px] items-center justify-center gap-2 rounded-3xl bg-m3-primary-container text-base font-semibold text-m3-on-primary-container hover:opacity-92 active:scale-[0.98] transition-all cursor-pointer"

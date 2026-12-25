@@ -28,17 +28,44 @@ jobs:
           npm install --legacy-peer-deps
           npm run build
 
-      - name: Initialize Capacitor Android project
+      - name: Initialize Capacitor 7 Android project
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           npx cap add android
           npx cap sync android
 
-      - name: Enable LAN cleartext traffic for old PC bridge
+      - name: Inject native KDE Connect protocol plugin
         run: |
-          if ! grep -q 'usesCleartextTraffic' android/app/src/main/AndroidManifest.xml; then
-            sed -i 's/<application/<application android:usesCleartextTraffic="true"/' android/app/src/main/AndroidManifest.xml
+          APP_JAVA_DIR="android/app/src/main/java/org/kde/connect/material3"
+          mkdir -p "$APP_JAVA_DIR"
+          cp native/android/MainActivity.java "$APP_JAVA_DIR/MainActivity.java"
+          cp native/android/KdeConnectPlugin.java "$APP_JAVA_DIR/KdeConnectPlugin.java"
+
+      - name: Add BouncyCastle TLS certificate dependency
+        run: |
+          GRADLE_FILE="android/app/build.gradle"
+          if ! grep -q "bcpkix-jdk18on" "$GRADLE_FILE"; then
+            awk '/dependencies \{/{print; print "    implementation '\''org.bouncycastle:bcpkix-jdk18on:1.78.1'\''"; next}1' "$GRADLE_FILE" > "${GRADLE_FILE}.tmp"
+            mv "${GRADLE_FILE}.tmp" "$GRADLE_FILE"
           fi
+
+      - name: Configure Android permissions for KDE Connect LAN discovery
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q 'usesCleartextTraffic' "$MANIFEST"; then
+            sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
+          fi
+          for PERM in \
+            "android.permission.ACCESS_WIFI_STATE" \
+            "android.permission.CHANGE_WIFI_MULTICAST_STATE" \
+            "android.permission.ACCESS_NETWORK_STATE" \
+            "android.permission.POST_NOTIFICATIONS"; do
+            if ! grep -q "$PERM" "$MANIFEST"; then
+              sed -i "s|<manifest |<manifest |" "$MANIFEST"
+              awk -v p="    <uses-permission android:name=\"$PERM\" />" '/<application/{if(!done){print p; done=1}}1' "$MANIFEST" > "${MANIFEST}.tmp"
+              mv "${MANIFEST}.tmp" "$MANIFEST"
+            fi
+          done
 
       - name: Build debug APK
         working-directory: android
